@@ -1,10 +1,11 @@
 # Third-party notices
 
-Invoicer's own source code is MIT licensed. Third-party libraries retain their licenses; complete package notices are distributed by their npm packages and listed in the lockfile.
+This edition is AGPL-3.0-only. The original Invoicer MIT notice is preserved in public/licenses/original-invoicer-MIT.txt. Third-party libraries retain their licenses; complete package notices are distributed by their npm packages and listed in the lockfile.
 
 | Dependency | License | Upstream |
 | --- | --- | --- |
 | React / React DOM | MIT | https://github.com/facebook/react |
+| MCP TypeScript SDK | [Upstream license](public/licenses/mcp-server-LICENSE) | https://github.com/modelcontextprotocol/typescript-sdk |
 | Hono | MIT | https://github.com/honojs/hono |
 | Zod | MIT | https://github.com/colinhacks/zod |
 | decimal.js | MIT | https://github.com/MikeMcl/decimal.js |
@@ -13,6 +14,7 @@ Invoicer's own source code is MIT licensed. Third-party libraries retain their l
 | PDF.js (`pdfjs-dist`) | Apache-2.0 | https://github.com/mozilla/pdf.js |
 | Lucide icons | ISC | https://github.com/lucide-icons/lucide |
 | Vite, Vitest, TypeScript, Wrangler and associated development packages | See individual package licenses | Installed only as development tooling |
+| DM Sans | SIL Open Font License 1.1 | [Bundled license](public/fonts/DM-Sans-OFL.txt) |
 | Noto Sans, Noto Serif, Noto Sans Mono fonts | SIL Open Font License 1.1 | https://github.com/notofonts/noto-fonts |
 
 The Noto font license is preserved beside the bundled files at `public/fonts/OFL.txt`. These fonts are neither rebranded nor sold independently.

@@ -3,6 +3,6 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  server: { proxy: { '/api': 'http://127.0.0.1:8787', '/auth': 'http://127.0.0.1:8787', '/s': 'http://127.0.0.1:8787' } },
+  server: { proxy: { '/api/v1': 'http://127.0.0.1:8787', '/auth': 'http://127.0.0.1:8787', '/s/': 'http://127.0.0.1:8787' } },
   build: { outDir: 'dist', sourcemap: true },
 });

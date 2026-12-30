@@ -1,31 +1,696 @@
-import { StrictMode, useEffect, useState, lazy, Suspense } from 'react';
-import { createRoot } from 'react-dom/client';
-import { FileText, Users, Palette, Settings, Code2, LogOut, ArrowRight, ChevronRight, Check, X, Menu, LockKeyhole, ShieldCheck } from 'lucide-react';
-import { api, body, setCsrf } from './api';
-import { Editor } from './editor';
-import { ApiPage, Customers, Invoices, Presets, SettingsPage } from './pages';
-import './styles.css';
+import { Select } from "../suite/Select";
+import { invoicePath, currentPath } from "./paths";
+import {
+  StrictMode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
+import {
+  FileText,
+  Users,
+  Palette,
+  Settings,
+  Code2,
+  LogOut,
+  ArrowRight,
+  PanelLeftOpen,
+  PanelLeftClose,
+  Building2,
+  ChevronDown,
+  Monitor,
+  Moon,
+  Sun,
+  Ellipsis,
+  Check,
+  X,
+  Plus,
+} from "lucide-react";
+import { api, body, setBusiness, setCsrf } from "./api";
+import { Editor } from "./editor";
+import { Invoices, blankList } from "./invoices";
+import { Modal } from "./components";
+import { Customers, Presets, SettingsPage } from "./pages";
+import { ApiPage } from "./api-page";
+import { useInvoiceTheme } from "./theme";
+import "../suite/shell.css";
+import "./fonts.css";
+import "./styles.css";
+import "./workspace.css";
+import "./invoice-editor.css";
+import "./pickers.css";
 
-const SharedInvoice = lazy(() => import('./shared-invoice'));
+const nav = [
+  { path: "/", label: "Invoices", icon: FileText },
+  { path: "/customers", label: "Customers", icon: Users },
+  { path: "/presets", label: "Branding presets", icon: Palette },
+  { path: "/api", label: "Developer API", icon: Code2 },
+];
+const themeChoices = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
+
+const compactLayout = matchMedia("(max-width: 800px)");
+function observeLayout(update: () => void) {
+  compactLayout.addEventListener("change", update);
+  return () => compactLayout.removeEventListener("change", update);
+}
+
 function App() {
-  const [authenticated, setAuthenticated] = useState(false); const [checking, setChecking] = useState(true); const [path, setPath] = useState(location.pathname); const [mobileMenu, setMobileMenu] = useState(false);
-  const [toast, setToast] = useState<{ message: string; error: boolean }>();
-  const notify = (message: string, error = false) => setToast({ message, error });
-  useEffect(() => { const timer = toast ? setTimeout(() => setToast(undefined), toast.error ? 12000 : 5000) : undefined; return () => clearTimeout(timer); }, [toast]);
+  const compact = useSyncExternalStore(
+    observeLayout,
+    () => compactLayout.matches,
+  );
+  const [authenticated, setAuthenticated] = useState(false);
+  const [businesses, setBusinesses] = useState<{ id: string; name: string }[]>(
+    [],
+  );
+  const [businessId, setBusinessId] = useState(
+    localStorage.getItem("invoicer-business") || "default",
+  );
+  const [businessName, setBusinessName] = useState("");
+  const [collapsed, setCollapsed] = useState(
+    localStorage.getItem("invoicer-sidebar") === "collapsed",
+  );
+  const [theme, setTheme] = useState(
+    themeChoices.find(
+      (t) => t.value === localStorage.getItem("invoicer-theme"),
+    ) ?? themeChoices[0],
+  );
+  useInvoiceTheme(theme.value);
   useEffect(() => {
-    if (location.pathname.startsWith('/s/')) { setChecking(false); return; }
-    api<{ csrfToken: string }>('/auth/session').then(r => { setCsrf(r.csrfToken); setAuthenticated(true); }).catch(() => {}).finally(() => setChecking(false));
-    const pop = () => setPath(location.pathname); const expire = () => { setAuthenticated(false); setCsrf(''); notify('Your session expired. Sign in again.', true); };
-    window.addEventListener('popstate', pop); window.addEventListener('session-expired', expire); return () => { window.removeEventListener('popstate', pop); window.removeEventListener('session-expired', expire); };
+    localStorage.setItem("invoicer-theme", theme.value);
+  }, [theme]);
+  const [expired, setExpired] = useState(false);
+  const listView = useRef(blankList);
+  const [addingBusiness, setAddingBusiness] = useState(false);
+  const [businessBusy, setBusinessBusy] = useState(false);
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    const refresh = () =>
+      api<{ items: { id: string; name: string }[] }>("/businesses")
+        .then((r) => {
+          if (!active) return;
+          setBusinesses(r.items);
+          if (!r.items.some((b) => b.id === businessId)) {
+            listView.current = blankList;
+            setBusinessId("default");
+            setBusiness("default");
+          }
+        })
+        .catch((e) => {
+          if (active) notify(e.message, true);
+        });
+    void refresh();
+    window.addEventListener("business-updated", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("business-updated", refresh);
+    };
+  }, [authenticated, businessId]);
+  const [checking, setChecking] = useState(true);
+  const [path, setPath] = useState(currentPath);
+  const draftDirty = useRef(false);
+  const [newInvoiceKey, setNewInvoiceKey] = useState(0);
+  const acceptedPath = useRef(path);
+  const entry = useRef<number>(history.state?.invoiceEntry ?? 0);
+  function canLeaveDraft() {
+    return (
+      !draftDirty.current ||
+      window.confirm("Leave this invoice? Unsaved changes will be lost.")
+    );
+  }
+  const [mobileMenu, setMobileMenu] = useState(false);
+  useEffect(() => {
+    if (!compact) setMobileMenu(false);
+  }, [compact]);
+  const [toast, setToast] = useState<{
+    message: string;
+    error: boolean;
+    target: Element;
+  }>();
+  const notify = (message: string, error = false) =>
+    setToast({
+      message,
+      error,
+      target:
+        (error && document.querySelector("dialog.modal:modal")) ||
+        document.body,
+    });
+  useEffect(() => {
+    const timer = toast
+      ? setTimeout(() => setToast(undefined), toast.error ? 12000 : 5000)
+      : undefined;
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    history.replaceState({ ...history.state, invoiceEntry: entry.current }, "");
+    let active = true;
+    api<{ csrfToken: string }>("/auth/session")
+      .then((r) => {
+        if (!active) return;
+        setCsrf(r.csrfToken);
+        setAuthenticated(true);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setChecking(false);
+      });
+    const pop = (event: PopStateEvent) => {
+      const next = currentPath();
+      const nextEntry = event.state?.invoiceEntry;
+      if (next === acceptedPath.current) {
+        if (typeof nextEntry === "number") entry.current = nextEntry;
+        return;
+      }
+      if (!canLeaveDraft()) {
+        if (typeof nextEntry === "number" && nextEntry !== entry.current) {
+          history.go(entry.current - nextEntry);
+        } else {
+          history.pushState(
+            { invoiceEntry: entry.current },
+            "",
+            invoicePath(acceptedPath.current),
+          );
+        }
+        return;
+      }
+      entry.current = nextEntry ?? entry.current;
+      acceptedPath.current = next;
+      setPath(next);
+      setMobileMenu(false);
+    };
+    const expire = () => {
+      if (draftDirty.current) {
+        setExpired(true);
+        return;
+      }
+      listView.current = blankList;
+      setMobileMenu(false);
+      setAddingBusiness(false);
+      setBusinesses([]);
+      setAuthenticated(false);
+      setCsrf("");
+      notify("Your session expired. Sign in again.", true);
+    };
+    window.addEventListener("popstate", pop);
+    window.addEventListener("session-expired", expire);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", pop);
+      window.removeEventListener("session-expired", expire);
+    };
   }, []);
-  function navigate(next: string) { history.pushState(null, '', next); setPath(next); setMobileMenu(false); window.scrollTo(0, 0); }
-  const nav = [{ path: '/', label: 'Invoices', icon: FileText }, { path: '/customers', label: 'Customers', icon: Users }, { path: '/presets', label: 'Branding presets', icon: Palette }, { path: '/settings', label: 'Business settings', icon: Settings }, { path: '/api', label: 'Developer API', icon: Code2 }];
-  const current = path === '/new' || path.startsWith('/invoices/') ? '/' : path;
-  return <>{path.startsWith('/s/') ? <Suspense fallback={<div className="loading-state">Opening invoice…</div>}><SharedInvoice token={path.split('/')[2]} /></Suspense> : checking ? <div className="app-loading"><span className="brand-mark"><FileText size={22} /></span>Getting things ready…</div> : !authenticated ? <Login onLogin={csrf => { setCsrf(csrf); setAuthenticated(true); }} /> : <div className="app-shell"><button className="mobile-menu button" aria-label="Toggle menu" onClick={() => setMobileMenu(!mobileMenu)}><Menu size={20} /> Invoicer</button><aside className={`sidebar ${mobileMenu ? 'open' : ''}`}><a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('/'); }}><span className="brand-mark"><FileText size={22} strokeWidth={1.8} /></span>invoicer<span className="brand-dot">.</span></a><div className="workspace-label"><span className="workspace-avatar">YB</span><div><strong>Your business</strong><small>Private workspace</small></div><LockKeyhole size={13} /></div><span className="nav-caption">WORKSPACE</span><nav>{nav.map(n => <a key={n.path} href={n.path} className={current === n.path ? 'active' : ''} onClick={e => { e.preventDefault(); navigate(n.path); }}><n.icon size={18} /><span>{n.label}</span>{current === n.path && <ChevronRight size={14} />}</a>)}</nav><div className="sidebar-bottom"><div className="ownership-note"><ShieldCheck size={20} /><strong>Small by design.</strong><p>Open source. Self hosted.<br />Entirely yours.</p></div><button className="logout" onClick={() => void api('/auth/logout', { method: 'POST' }).then(() => { setAuthenticated(false); setCsrf(''); }).catch(e => notify(e.message, true))}><LogOut size={16} /> Sign out</button><span className="sidebar-version">INVOICER · v0.1.0</span></div></aside><div className="main-shell"><header className="topbar"><span>Workspace <ChevronRight size={13} /><strong>{nav.find(n => n.path === current)?.label || 'Invoices'}</strong></span><span className="private-tag"><span className="tiny-dot" /> Your account. Your data.</span></header><main key={path}>{path === '/new' || path.startsWith('/invoices/') ? <Editor key={path} id={path.startsWith('/invoices/') ? path.split('/')[2] : undefined} navigate={navigate} notify={notify} /> : path === '/customers' ? <Customers navigate={navigate} notify={notify} /> : path === '/presets' ? <Presets navigate={navigate} notify={notify} /> : path === '/settings' ? <SettingsPage navigate={navigate} notify={notify} /> : path === '/api' ? <ApiPage /> : <Invoices navigate={navigate} notify={notify} />}</main></div></div>}{toast && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.error ? <X size={18} /> : <Check size={18} />}<span>{toast.message}</span><button aria-label="Dismiss notification" onClick={() => setToast(undefined)}><X size={16} /></button></div>}</>;
+  function navigate(next: string) {
+    if (next === "/new") setNewInvoiceKey((value) => value + 1);
+    acceptedPath.current = next;
+    entry.current += 1;
+    history.pushState({ invoiceEntry: entry.current }, "", invoicePath(next));
+    setPath(next);
+    setMobileMenu(false);
+  }
+  function goHome() {
+    if (canLeaveDraft()) navigate("/");
+  }
+  const editor = path === "/new" || path.startsWith("/invoices/");
+  const current = editor ? "/" : path;
+  useLayoutEffect(() => {
+    if (current !== "/" || editor) window.scrollTo(0, 0);
+  }, [path, newInvoiceKey]);
+  const selectedBusiness =
+    businesses.find((b) => b.id === businessId)?.name || "My business";
+  const destination = (n: (typeof nav)[number]) => (
+    <a
+      key={n.path}
+      href={invoicePath(n.path)}
+      data-page={n.path}
+      aria-label={n.label}
+      title={collapsed ? n.label : undefined}
+      aria-current={current === n.path ? "page" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        if (canLeaveDraft()) navigate(n.path);
+      }}
+    >
+      <n.icon size={19} />
+      <span>{n.label}</span>
+    </a>
+  );
+  const destinations = nav.map(destination);
+  const businessSettings = destination({
+    path: "/settings",
+    label: "Business settings",
+    icon: Settings,
+  });
+  const signOut = (
+    <button
+      className="logout"
+      aria-label="Sign out"
+      title="Sign out"
+      onClick={async () => {
+        if (!canLeaveDraft()) return;
+        try {
+          await api("/auth/logout", { method: "POST" });
+          listView.current = blankList;
+          setMobileMenu(false);
+          setBusinesses([]);
+          setAuthenticated(false);
+          setCsrf("");
+          setToast(undefined);
+          draftDirty.current = false;
+        } catch (error) {
+          notify((error as Error).message, true);
+        }
+      }}
+    >
+      <LogOut size={17} />
+      <span>Sign out</span>
+    </button>
+  );
+  const themePicker = (
+    <Select
+      className="theme-picker"
+      title={`Appearance · ${theme.label}`}
+      aria-label="Appearance"
+      value={theme.value}
+      onChange={(choice) =>
+        setTheme(themeChoices.find((t) => t.value === choice)!)
+      }
+      options={themeChoices}
+    >
+      <theme.icon size={18} />
+      <span className="sr-only">{theme.label}</span>
+    </Select>
+  );
+  const businessControls = (
+    <div className="business-controls">
+      <Select
+        className="business-switcher"
+        title={selectedBusiness}
+        aria-label="Business"
+        id="business-switch"
+        value={businessId}
+        onChange={(choice) => {
+          if (choice !== businessId && canLeaveDraft())
+            switchBusiness(choice, path === "/api" ? "/api" : "/");
+        }}
+        options={businesses.map((b) => ({
+          value: b.id,
+          label: b.name,
+        }))}
+      >
+        <Building2 size={17} />
+        <strong>{selectedBusiness}</strong>
+        <ChevronDown size={16} />
+      </Select>
+      <button
+        className="icon-button"
+        aria-label="Add business"
+        title="Add business"
+        onClick={() => {
+          setBusinessName("");
+          setAddingBusiness(true);
+        }}
+      >
+        <Plus size={16} />
+      </button>
+    </div>
+  );
+  const sidebarBottom = (
+    <div className="nav-bottom">
+      {!compact && businessControls}
+      <div className="business-settings">
+        {businessSettings}
+        {themePicker}
+      </div>
+      {signOut}
+    </div>
+  );
+  function switchBusiness(id: string, target: string) {
+    listView.current = blankList;
+    setBusiness(id);
+    setBusinessId(id);
+    navigate(target);
+    window.scrollTo(0, 0);
+  }
+  return (
+    <>
+      {checking ? (
+        <div className="app-loading">
+          <span className="brand-mark">
+            <FileText size={22} />
+          </span>
+          Getting things ready…
+        </div>
+      ) : !authenticated ? (
+        <Login
+          onLogin={(csrf) => {
+            setCsrf(csrf);
+            setToast(undefined);
+            setAuthenticated(true);
+          }}
+        />
+      ) : (
+        <div
+          className={`invoice-app${editor ? " invoice-app-editor" : ""}${collapsed ? " is-collapsed" : ""}`}
+        >
+          <aside className="suite-nav">
+            <div className="nav-heading">
+              <Wordmark onHome={goHome} />
+              <button
+                className="icon-button"
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!collapsed}
+                aria-controls="invoice-nav"
+                onClick={() => {
+                  localStorage.setItem(
+                    "invoicer-sidebar",
+                    collapsed ? "expanded" : "collapsed",
+                  );
+                  setCollapsed(!collapsed);
+                }}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen size={19} />
+                ) : (
+                  <PanelLeftClose size={19} />
+                )}
+              </button>
+            </div>
+            <nav id="invoice-nav" aria-label="Workspace">
+              {destinations}
+            </nav>
+            {sidebarBottom}
+          </aside>
+          <div className="invoice-main">
+            {compact && (
+              <header className="workspace-context">
+                <Wordmark onHome={goHome} />
+                {businessControls}
+              </header>
+            )}
+            <main key={businessId + path + newInvoiceKey}>
+              {path === "/new" || path.startsWith("/invoices/") ? (
+                <Editor
+                  key={path}
+                  id={
+                    path.startsWith("/invoices/")
+                      ? path.split("/")[2]
+                      : undefined
+                  }
+                  navigate={navigate}
+                  onDirtyChange={(dirty) => {
+                    draftDirty.current = dirty;
+                  }}
+                  onDraftCreated={(next) => {
+                    acceptedPath.current = next;
+                    history.replaceState(history.state, "", invoicePath(next));
+                  }}
+                  notify={notify}
+                />
+              ) : path === "/customers" ? (
+                <Customers navigate={navigate} notify={notify} />
+              ) : path === "/presets" ? (
+                <Presets navigate={navigate} notify={notify} />
+              ) : path === "/settings" ? (
+                <SettingsPage navigate={navigate} notify={notify} />
+              ) : path === "/api" ? (
+                <ApiPage notify={notify} business={selectedBusiness} />
+              ) : (
+                <Invoices navigate={navigate} notify={notify} view={listView} />
+              )}
+            </main>
+            {mobileMenu && (
+              <Modal title="More" onClose={() => setMobileMenu(false)}>
+                <div className="more-nav">
+                  <nav aria-label="More destinations">
+                    {destinations.slice(2)}
+                  </nav>
+                  {sidebarBottom}
+                </div>
+              </Modal>
+            )}
+            <footer className="suite-footer">
+              <SourceLinks />
+            </footer>
+          </div>
+          <nav className="mobile-tabs" aria-label="Main">
+            {destinations.slice(0, 2)}
+            <button
+              onClick={() => {
+                if (canLeaveDraft()) navigate("/new");
+              }}
+              aria-label="Start a new invoice"
+            >
+              <Plus size={20} />
+              <span>New</span>
+            </button>
+            <button
+              onClick={() => setMobileMenu(true)}
+              aria-label="More"
+              aria-haspopup="dialog"
+              aria-expanded={mobileMenu}
+              aria-current={
+                current !== "/" && current !== "/customers" ? "page" : undefined
+              }
+            >
+              <Ellipsis size={20} />
+              <span>More</span>
+            </button>
+          </nav>
+          {addingBusiness && (
+            <Modal
+              title="Add business"
+              onClose={() => {
+                if (!businessBusy) setAddingBusiness(false);
+              }}
+            >
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (businessBusy || !canLeaveDraft()) return;
+                  setBusinessBusy(true);
+                  try {
+                    const b = await api<{ id: string; name: string }>(
+                      "/businesses",
+                      { method: "POST", body: body({ name: businessName }) },
+                    );
+                    setBusinesses((old) => [...old, b]);
+                    setBusinessName("");
+                    setAddingBusiness(false);
+                    switchBusiness(b.id, "/settings");
+                  } catch (error) {
+                    notify((error as Error).message, true);
+                  } finally {
+                    setBusinessBusy(false);
+                  }
+                }}
+              >
+                <label className="field">
+                  <span>Business name</span>
+                  <input
+                    autoFocus
+                    maxLength={200}
+                    required
+                    value={businessName}
+                    onChange={(e) => setBusinessName(e.target.value)}
+                  />
+                </label>
+                <p>
+                  Each business has its own customers, invoice numbers, and
+                  branding.
+                </p>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => setAddingBusiness(false)}
+                    disabled={businessBusy}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={businessBusy || !businessName.trim()}
+                  >
+                    Create business
+                  </button>
+                </div>
+              </form>
+            </Modal>
+          )}
+          {expired && (
+            <Modal
+              title="Your session expired"
+              onClose={() => setExpired(false)}
+            >
+              <p>
+                Your edits are still here. Sign in again in a separate tab, then
+                return to reconnect and save.
+              </p>
+              <div className="modal-actions">
+                <a
+                  className="button"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={invoicePath("/")}
+                >
+                  Sign in <ArrowRight size={16} />
+                </a>
+                <button
+                  className="button primary"
+                  onClick={async () => {
+                    try {
+                      const session = await api<{ csrfToken: string }>(
+                        "/auth/session",
+                      );
+                      setCsrf(session.csrfToken);
+                      setExpired(false);
+                      notify("Reconnected.");
+                    } catch {
+                      notify("Sign in again before reconnecting.", true);
+                    }
+                  }}
+                >
+                  Reconnect
+                </button>
+              </div>
+            </Modal>
+          )}
+        </div>
+      )}
+      {toast &&
+        createPortal(
+          <div
+            className={`toast ${toast.error ? "error" : ""}`}
+            role={toast.error ? "alert" : "status"}
+          >
+            {toast.error ? <X size={18} /> : <Check size={18} />}
+            <span>{toast.message}</span>
+            <button
+              aria-label="Dismiss notification"
+              onClick={() => setToast(undefined)}
+            >
+              <X size={16} />
+            </button>
+          </div>,
+          toast.target,
+        )}
+    </>
+  );
 }
+function SourceLinks() {
+  return (
+    <>
+      <a href={invoicePath("/LICENSE.txt")} target="_blank" rel="noreferrer">
+        AGPL-3.0 license
+      </a>
+      <span aria-hidden="true"> · </span>
+      <a href={invoicePath("/source.tar.gz")} download>
+        Source code
+      </a>
+    </>
+  );
+}
+
+function Wordmark({ onHome }: { onHome?: () => void }) {
+  return (
+    <div className="suite-brand">
+      <a
+        href={invoicePath("/")}
+        onClick={(event) => {
+          if (
+            !onHome ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          onHome();
+        }}
+      >
+        <img src={invoicePath("/adsonbread.png")} alt="AdsOnBread" />
+      </a>
+      <span>Invoicer</span>
+    </div>
+  );
+}
+
 function Login({ onLogin }: { onLogin: (csrf: string) => void }) {
-  const [key, setKey] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  async function login(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { const r = await api<{ csrfToken: string }>('/auth/login', { method: 'POST', body: body({ key }) }); setKey(''); onLogin(r.csrfToken); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
-  return <div className="login-page"><div className="login-left"><a className="brand" href="/"><span className="brand-mark"><FileText size={22} /></span>invoicer<span className="brand-dot">.</span></a><div className="login-copy"><span className="eyebrow">YOUR BUSINESS, ON PAPER</span><h1>Good work.<br />Great invoices.</h1><p>A thoughtful little workspace for the business you’re building. Create, customize, and share invoices that feel like you.</p><div className="login-benefits"><span><Check size={15} /> Your logo. Your style.</span><span><Check size={15} /> A simple, powerful API.</span><span><Check size={15} /> Hosted on your own account.</span></div></div><div className="login-paper-art" aria-hidden="true"><div className="art-paper"><span className="art-wordmark">YOUR BUSINESS</span><strong>INVOICE</strong><div className="art-address"><i /><i /><i /></div><div className="art-table"><b /><span /><span /><span /></div><div className="art-total">TOTAL <b>1,250.00</b></div><span className="art-thanks">Thank you for your business.</span></div><div className="art-badge"><ShieldCheck size={17} /> Entirely yours</div></div><footer>Open source. Self hosted. Small by design.</footer></div><div className="login-right"><form className="login-form" onSubmit={e => void login(e)}><span className="login-lock"><LockKeyhole size={23} /></span><h2>Welcome to your workspace.</h2><p>Sign in with your business’s admin key.</p><label className="field"><span>Admin key</span><input type="password" required autoComplete="current-password" value={key} onChange={e => setKey(e.target.value)} placeholder="Enter your admin key" /></label>{error && <div className="inline-error" role="alert">{error}</div>}<button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Open workspace'}<ArrowRight size={17} /></button><div className="login-security"><LockKeyhole size={13} /> No customer accounts. Just one key for your business.</div></form></div></div>;
+  const [key, setKey] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ csrfToken: string }>("/auth/login", {
+        method: "POST",
+        body: body({ key }),
+      });
+      setKey("");
+      onLogin(r.csrfToken);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="invoice-login">
+      <form className="login-form" onSubmit={(e) => void login(e)}>
+        <Wordmark />
+        <h1>Sign in to Invoicer</h1>
+        <p>Create invoices, download PDFs, and track payments.</p>
+        <label className="field">
+          <span>Admin key</span>
+          <input
+            name="key"
+            type={visible ? "text" : "password"}
+            required
+            autoComplete="current-password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="text-button password-toggle"
+          onClick={() => setVisible(!visible)}
+        >
+          {visible ? "Hide admin key" : "Show admin key"}
+        </button>
+        {error && (
+          <div className="inline-error" role="alert">
+            {error}
+          </div>
+        )}
+        <button className="button primary full" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+          <ArrowRight size={17} />
+        </button>
+        <div className="login-links">
+          <SourceLinks />
+        </div>
+      </form>
+    </main>
+  );
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

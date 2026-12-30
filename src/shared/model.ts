@@ -8,13 +8,13 @@ export const partySchema = z.object({ name: text(200).trim().default(''), addres
 export type Party = z.infer<typeof partySchema>;
 export const emptyParty: Party = { name: '', address: '', email: '', phone: '', taxId: '' };
 export const labelDefaults = {
-  title: 'INVOICE', from: 'From', billTo: 'Bill to', shipTo: 'Ship to', invoiceNumber: 'Invoice number', date: 'Date', dueDate: 'Due date', paymentTerms: 'Payment terms', poNumber: 'PO number', item: 'Description', quantity: 'Qty', rate: 'Rate', amount: 'Amount', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', shipping: 'Shipping', total: 'Total', amountPaid: 'Amount paid', balanceDue: 'Balance due', notes: 'Notes', terms: 'Terms',
+  title: 'INVOICE', from: 'From', billTo: 'Bill To', shipTo: 'Ship To', invoiceNumber: 'Invoice number', date: 'Date', dueDate: 'Due Date', paymentTerms: 'Payment Terms', poNumber: 'PO Number', item: 'Item', quantity: 'Quantity', rate: 'Rate', amount: 'Amount', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', shipping: 'Shipping', total: 'Total', amountPaid: 'Amount Paid', balanceDue: 'Balance Due', notes: 'Notes', terms: 'Terms',
 };
 export type LabelKey = keyof typeof labelDefaults;
 const labelShape = Object.fromEntries(Object.keys(labelDefaults).map(k => [k, text(64).min(1).optional()])) as Record<LabelKey, z.ZodOptional<z.ZodString>>;
 export const brandingSchema = z.object({
   template: z.enum(['classic', 'modern']).default('classic'),
-  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#5367df'),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#174b3d'),
   font: z.enum(['sans', 'serif', 'mono']).default('sans'),
   paper: z.enum(['letter', 'a4']).default('letter'),
   logoAssetId: z.string().max(100).nullable().default(null),
@@ -53,19 +53,31 @@ const documentShape = {
 };
 export const documentSchema = z.object(documentShape);
 export type InvoiceDocument = z.infer<typeof documentSchema>;
+// Zod applies defaults even inside partial objects. Keep omitted input fields
+// absent until the API has merged the business, customer and preset values.
+function overrides<T extends Record<string, z.ZodDefault<z.ZodType>>>(fields: T) {
+  const shape = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.removeDefault()])) as {
+    [K in keyof T]: ReturnType<T[K]['removeDefault']>;
+  };
+  return z.object(shape).partial().optional();
+}
+const partyOverrides = overrides(partySchema.shape);
 export const invoiceInputSchema = z.object({
   ...documentShape,
-  business: partySchema.partial().optional(),
-  billTo: partySchema.partial().optional(),
+  business: partyOverrides,
+  billTo: partyOverrides,
   date: dateSchema.optional(),
   currency: currencySchema.optional(),
-  locale: documentShape.locale.optional(),
-  branding: brandingSchema.partial().extend({ labels: z.object(labelShape).optional() }).optional(),
+  locale: documentShape.locale.removeDefault().optional(),
+  branding: overrides(brandingSchema.shape),
   customerId: z.string().max(100).optional(),
   presetId: z.string().max(100).optional(),
   status: z.enum(['draft', 'issued']).default('draft'),
 });
 export type InvoiceInput = z.input<typeof invoiceInputSchema>;
+export const renderInputSchema = invoiceInputSchema.extend({
+  kind: z.enum(['invoice', 'receipt']).default('invoice'),
+});
 export const settingsSchema = z.object({
   business: partySchema.default(emptyParty),
   currency: currencySchema.default('USD'),
@@ -85,12 +97,12 @@ export function toMinor(value: string | Decimal, currency: string) {
   return n.toNumber();
 }
 export function fromMinor(value: number, currency: string) { return new Decimal(value).div(new Decimal(10).pow(minorDigits(currency))).toFixed(minorDigits(currency)); }
-export function money(value: number, currency: string, locale = 'en-US') {
-  return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code' }).format(new Decimal(value).div(new Decimal(10).pow(minorDigits(currency))).toNumber());
+export function money(value: number, currency: string, locale = 'en-US', currencyDisplay: 'code' | 'symbol' = 'code') {
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay }).format(new Decimal(value).div(new Decimal(10).pow(minorDigits(currency))).toNumber());
 }
 // Unit rates retain their input precision; only calculated line amounts round to minor units.
-export function rateMoney(value: string, currency: string, locale = 'en-US') {
-  return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code', maximumFractionDigits: Math.max(minorDigits(currency), new Decimal(value).decimalPlaces()) }).format(new Decimal(value).toNumber());
+export function rateMoney(value: string, currency: string, locale = 'en-US', currencyDisplay: 'code' | 'symbol' = 'code') {
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay, maximumFractionDigits: Math.max(minorDigits(currency), new Decimal(value).decimalPlaces()) }).format(new Decimal(value).toNumber());
 }
 export function calculate(doc: InvoiceDocument): Totals {
   const lines = doc.items.map(item => toMinor(new Decimal(item.quantity).mul(item.rate), doc.currency));
@@ -112,10 +124,24 @@ export function calculate(doc: InvoiceDocument): Totals {
   return { lines, subtotal, discount, tax, shipping, total, amountPaid, balanceDue: total - amountPaid };
 }
 export function newDocument(settings: Settings = defaultSettings): InvoiceDocument {
-  return documentSchema.parse({ business: settings.business, billTo: emptyParty, date: new Date().toISOString().slice(0, 10), currency: settings.currency, locale: settings.locale, items: [{ description: 'Professional services', quantity: '1', rate: '0' }], branding: settings.branding });
+  // Invoice dates are calendar days in the editor, including around UTC midnight.
+  const now = new Date();
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map(part => String(part).padStart(2, '0')).join('-');
+  return documentSchema.parse({ business: settings.business, billTo: emptyParty, date, currency: settings.currency, locale: settings.locale, items: [{ description: 'Professional services', quantity: '1', rate: '0' }], branding: settings.branding });
 }
 export type InvoiceState = 'draft' | 'issued' | 'paid' | 'void';
-export interface Invoice { id: string; status: InvoiceState; number: string; document: InvoiceDocument; totals: Totals; revision: number; archivedAt: string | null; createdAt: string; updatedAt: string; shared: boolean; overdue: boolean }
+export const paymentMethodSchema = z.strictObject({
+  type: z.enum(['card', 'bank']),
+  last4: z.string().regex(/^[0-9]{4}$/, 'Enter exactly the last four digits'),
+});
+export const paymentSchema = z.object({
+  revision: z.number().int().positive(),
+  amountPaid: decimal,
+  paymentMethod: paymentMethodSchema.nullish(),
+});
+export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
+export interface Invoice { paymentMethod?: PaymentMethod; id: string; status: InvoiceState; number: string; document: InvoiceDocument; totals: Totals; revision: number; archivedAt: string | null; createdAt: string; updatedAt: string; shared: boolean; overdue: boolean }
 export interface Customer { id: string; party: Party; revision: number }
 export interface Preset { id: string; name: string; branding: Branding; revision: number }
 export interface SettingsRecord { settings: Settings; revision: number }

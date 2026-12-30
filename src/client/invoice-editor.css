@@ -1,0 +1,739 @@
+/* The editor uses the suite theme around an always light invoice sheet.
+   PDF preview and download share the document renderer. */
+.editor-heading,
+.editor-bar,
+.heading-actions,
+.editor-meta,
+.save-state {
+  display: flex;
+  align-items: center;
+}
+.editor-heading {
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.editor-heading h1 {
+  font-size: clamp(22px, 2vw, 29px);
+}
+.editor-heading .text-button {
+  color: var(--muted);
+  margin-right: 3px;
+}
+.editor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--suite-canvas);
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px 0 16px;
+}
+.editor-meta {
+  min-width: 0;
+  gap: 14px;
+  flex: 1;
+  flex-wrap: wrap;
+}
+.save-state {
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 530;
+  font-size: 13px;
+}
+.editor-options-trigger {
+  display: none;
+}
+.modal .editor-options {
+  padding: 0;
+  border: 0;
+}
+.heading-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.heading-actions .button {
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.review-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--red);
+  font-weight: 650;
+}
+.review-error:hover {
+  text-decoration: underline;
+}
+.inline-error[tabindex="-1"] {
+  scroll-margin-top: 145px;
+}
+.save-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.save-error span {
+  flex: 1;
+  min-width: min(210px, 100%);
+}
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(226px, 20vw, 278px);
+  align-items: start;
+  gap: 18px;
+}
+.invoice-workspace {
+  min-width: 0;
+  container-type: inline-size;
+}
+.invoice-paper {
+  --paper: #fff;
+  --ink: #152238;
+  --muted: #57667b;
+  --accent: #aa422a;
+  --ring: #c4573d;
+  --border: #dfe5ee;
+  --quiet: #f4f7fc;
+  --red: #a63845;
+  padding: clamp(16px, 3.6cqw, 38px);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: light;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+.invoice-paper.modern {
+  border-top: 5px solid var(--invoice-accent);
+}
+.invoice-paper * {
+  min-width: 0;
+}
+.invoice-paper .ph-select,
+.invoice-paper input,
+.invoice-paper textarea {
+  font: inherit;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 7px;
+  min-height: 38px;
+  scroll-margin-top: 140px;
+}
+.invoice-paper :disabled {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
+.invoice-paper textarea {
+  resize: none;
+  overflow: hidden;
+  display: block;
+}
+.invoice-paper :is(input, textarea):hover:not(:disabled) {
+  border-color: #98a8bf;
+}
+.invoice-paper.is-locked
+  :is(
+    input,
+    textarea,
+    .money-input,
+    .adjustment-row > div,
+    .paper-invoice-number
+  ) {
+  background: none;
+  border-color: transparent;
+}
+.invoice-paper.is-locked :is(button, .upload-label, .ph-select) {
+  display: none;
+}
+.invoice-paper .editable-label {
+  min-height: 30px;
+  padding: 4px 5px;
+  border-color: transparent;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: inherit;
+  line-height: 1.3;
+}
+.invoice-paper .editable-label:focus {
+  border-color: var(--ring);
+}
+.paper-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2px 16px;
+  align-items: start;
+  margin-bottom: 24px;
+}
+.paper-header h2 {
+  font: inherit;
+}
+.paper-header h2 .label-title {
+  font-size: clamp(26px, 5.4cqw, 46px);
+  text-align: right;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  font-weight: 710;
+  padding: 0 4px;
+}
+.paper-logo,
+.paper-header .logo-upload {
+  grid-row: 1/3;
+  justify-self: start;
+  align-self: center;
+  max-width: 100%;
+  margin: 0;
+}
+.paper-header .logo-upload {
+  width: min(100%, 184px);
+}
+.paper-header .upload-label {
+  flex-direction: column;
+  min-height: 92px;
+  gap: 6px;
+  line-height: 1.25;
+  font-size: 14px;
+  text-align: center;
+  padding: 10px;
+}
+.paper-header .upload-label small {
+  font-size: 11px;
+}
+.paper-logo {
+  max-height: 98px;
+  object-fit: contain;
+}
+.paper-invoice-number,
+.money-input,
+.invoice-adjustments .adjustment-row > div {
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  border-radius: 7px;
+}
+.paper-invoice-number {
+  justify-self: end;
+  max-width: 225px;
+  width: 100%;
+  padding-left: 10px;
+}
+.invoice-paper .paper-invoice-number input,
+.invoice-paper .money-input input,
+.invoice-adjustments .adjustment-row > div input {
+  text-align: right;
+  flex: 1;
+  color: var(--ink);
+  min-width: 0;
+  min-height: 36px;
+  border: 0;
+  box-shadow: none;
+}
+.invoice-paper .paper-invoice-number input {
+  width: 100%;
+}
+.paper-invoice-number:focus-within,
+.money-input:focus-within,
+.invoice-adjustments .adjustment-row > div:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.paper-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(265px, 0.9fr);
+  gap: 24px;
+  margin-bottom: 20px;
+}
+.paper-people,
+.paper-parties,
+.paper-meta {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.paper-parties,
+.from-label,
+.paper-meta .field > span,
+.paper-notes .field > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.paper-parties textarea,
+.paper-party textarea {
+  font-size: 14px;
+  color: var(--ink);
+}
+.paper-party .from-label {
+  font-weight: 600;
+  display: block;
+  margin: 4px 6px 7px;
+}
+.party-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.party-heading .editable-label {
+  width: 38%;
+  font-size: 13px;
+}
+.paper-parties > .text-button {
+  justify-self: start;
+  min-height: 26px;
+}
+.paper-meta .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 1.25fr);
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.paper-meta .field input:not(.editable-label) {
+  text-align: right;
+}
+.paper-meta input[type="date"] {
+  max-width: 100%;
+  min-width: 0;
+}
+.paper-meta .field > span {
+  text-align: left;
+  font-weight: 500;
+}
+.line-head,
+.line-item {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 14% 19% minmax(85px, 18%) 32px;
+  gap: 5px;
+}
+.line-head {
+  padding: 5px 0;
+  background: #3b3b3b;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.invoice-paper.modern .line-head {
+  background: var(--invoice-accent);
+  color: var(--invoice-contrast);
+}
+.line-head span:first-child {
+  padding-left: 6px;
+}
+.invoice-paper .line-head .editable-label {
+  padding-inline: 2px;
+}
+.invoice-paper .line-head .editable-label:is(:hover, :focus) {
+  border-color: currentColor;
+  box-shadow: none;
+}
+.line-head span:not(:first-child) .editable-label,
+.line-item > input,
+.line-amount {
+  text-align: right;
+}
+.line-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.line-amount {
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  font-weight: 620;
+}
+.line-item .icon-button {
+  width: 32px;
+  color: var(--red);
+}
+.line-item .icon-button:disabled {
+  opacity: 0.42;
+}
+.invoice-paper .money-input > span {
+  padding-left: 6px;
+  font-size: 13px;
+}
+.invoice-paper .line-item .money-input input {
+  padding-inline: 4px;
+}
+.line-items > .text-button {
+  width: 100%;
+  border: 1px dashed var(--border);
+  background: var(--quiet);
+  min-height: 38px;
+  margin-top: 10px;
+}
+.paper-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(278px, 1fr);
+  gap: 22px;
+  margin-top: 22px;
+}
+.total-row,
+.adjustment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(125px, 49%);
+  gap: 5px;
+  align-items: center;
+  min-height: 36px;
+  margin-bottom: 6px;
+}
+.total-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-weight: 550;
+  padding-right: 4px;
+}
+.invoice-paper .adjustment-row > input,
+.invoice-paper .adjustment-row > div input {
+  text-align: right;
+}
+.invoice-paper .adjustment-row .editable-label,
+.invoice-paper .total-row:not(.balance, .total-emphasis) .editable-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.invoice-paper .adjustment-row > div input {
+  padding-inline: 5px;
+}
+.adjustment-row .adjustment-unit {
+  padding-inline: 3px;
+  font-size: 13px;
+}
+.adjustment-toggle {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 32px;
+  color: var(--accent);
+  background: var(--quiet);
+  border-radius: 0 7px 7px 0;
+}
+.adjustment-add {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+}
+.total-emphasis {
+  font-size: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.total-row.total-emphasis strong,
+.total-row.balance strong {
+  font-weight: 730;
+}
+.total-row.balance {
+  font-size: 17px;
+  background: #f4f7fc;
+  color: var(--accent);
+  border-radius: 8px;
+  padding: 6px;
+  margin-bottom: 0;
+}
+.custom-fields {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.custom-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 36px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.editor-aside {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.editor-summary {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1081px) and (min-height: 780px) {
+  .invoice-app .editor-aside:not(:has(details[open])) {
+    position: sticky;
+    top: 80px;
+  }
+}
+.editor-options,
+.actions-panel {
+  padding: 17px 15px;
+}
+.actions-panel {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.actions-panel h2 {
+  font-size: 17px;
+}
+.actions-panel .button {
+  justify-content: start;
+  font-size: 13px;
+  padding: 10px;
+}
+.actions-panel .button.primary {
+  justify-content: center;
+}
+.editor-options {
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.editor-options .field > span {
+  font-size: 13px;
+}
+.editor-options :is(.form-grid, .template-options, .labels-grid) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.appearance-disclosure summary {
+  font-size: 13px;
+  font-weight: 620;
+}
+.appearance-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  color: var(--accent);
+}
+.appearance-disclosure > summary::after {
+  content: "+";
+  font-size: 20px;
+  margin-left: auto;
+}
+.appearance-disclosure[open] > summary::after {
+  content: "−";
+}
+.appearance-disclosure[open] > summary {
+  margin-bottom: 12px;
+}
+.appearance-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+.pdf-pages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.pdf-page {
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: var(--radius);
+  width: 100%;
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+@container (max-width:675px) {
+  .paper-top,
+  .paper-bottom {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .paper-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .paper-meta .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .paper-meta .field input:not(.editable-label) {
+    text-align: left;
+  }
+  .paper-notes {
+    order: 2;
+  }
+  .paper-header {
+    gap: 5px;
+  }
+  .paper-header .upload-label small {
+    display: none;
+  }
+  .paper-header .upload-label {
+    min-height: 74px;
+  }
+}
+@container (max-width:520px) {
+  .invoice-paper {
+    padding: 14px 12px;
+  }
+  .invoice-paper .paper-invoice-number input {
+    font-size: 12px;
+  }
+  .paper-invoice-number {
+    padding-left: 5px;
+  }
+  .paper-header .upload-label {
+    font-size: 12px;
+  }
+  .paper-header h2 .label-title {
+    font-size: clamp(20px, 6.8cqw, 30px);
+  }
+  .line-head,
+  .line-item {
+    grid-template-columns:
+      minmax(60px, 1fr) minmax(0, 1.4fr) minmax(62px, 1.35fr)
+      36px;
+    gap: 5px;
+  }
+  .line-head {
+    padding: 5px 4px;
+  }
+  .line-head span:first-child {
+    display: none;
+  }
+  .line-head span:nth-child(4) {
+    grid-column: 3/-1;
+  }
+  .line-head span:nth-child(2) .editable-label {
+    text-align: left;
+    font-size: 12px;
+  }
+  .line-item textarea {
+    grid-area: 1/1/2/4;
+  }
+  .line-item .icon-button {
+    grid-area: 1/4;
+  }
+  .line-item .line-amount {
+    grid-area: 2/3/3/5;
+    font-size: 14px;
+  }
+  .invoice-paper .line-item > input {
+    padding-inline: 4px;
+  }
+  .invoice-paper .line-item .money-input input {
+    padding-left: 1px;
+  }
+  .total-row.balance {
+    font-size: 15px;
+  }
+}
+@media (max-width: 1080px) {
+  .invoice-app-editor .editor-aside > .editor-options {
+    display: none;
+  }
+  .editor-options-trigger {
+    display: inline-flex;
+  }
+  .editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .editor-bar {
+    padding-bottom: 12px;
+  }
+}
+@media (max-width: 800px) {
+  .editor-heading {
+    gap: 6px 12px;
+    margin: 0;
+  }
+  .editor-heading h1 {
+    font-size: 20px;
+  }
+  .editor-bar {
+    gap: 6px;
+  }
+  .editor-meta {
+    flex-basis: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .heading-actions {
+    width: 100%;
+  }
+  .heading-actions .button {
+    flex: 1;
+    min-height: 42px;
+    padding-inline: 8px;
+  }
+  .heading-actions .button[aria-label="Download PDF"] {
+    flex: none;
+  }
+  .invoice-paper .line-item > input,
+  .invoice-paper textarea,
+  .invoice-paper .line-item .money-input input,
+  .invoice-paper .adjustment-row input:not(.editable-label) {
+    font-size: 16px;
+  }
+}
+@media (max-width: 560px) {
+  .editor-aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .heading-actions {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .heading-actions .button {
+    font-size: 13px;
+    padding-inline: 6px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .heading-actions .button[aria-label="Download PDF"] {
+    width: 44px;
+  }
+  .download-text {
+    display: none;
+  }
+  .save-state {
+    font-size: 12px;
+  }
+}
+@media (max-width: 365px) {
+  .heading-actions .button:not([aria-label="Download PDF"]) svg {
+    display: none;
+  }
+}
+.editor-balance {
+  display: grid;
+  gap: 4px;
+  padding: 17px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 570;
+  overflow-wrap: anywhere;
+}
+.editor-balance strong {
+  line-height: 1.2;
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 680;
+  letter-spacing: -0.04em;
+}
+.editor-balance small,
+.editor-balance > span {
+  color: var(--muted);
+  font-weight: 500;
+}
+.editor-balance small {
+  font-size: 13px;
+}
+@media (max-width: 1080px) {
+  .editor-summary {
+    grid-column: 1/-1;
+  }
+}

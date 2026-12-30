@@ -1,8 +1,8 @@
 # Invoicer
 
-A small, open-source invoice workspace for one business, hosted entirely on your own Cloudflare account. Create branded invoices in the dashboard or generate PDFs on demand through a REST API.
+A small, open-source invoice workspace for multiple businesses, hosted entirely on your own Cloudflare account. Create branded invoices in the dashboard or generate PDFs on demand through a REST API.
 
-**One Worker + D1. One admin key. No customer accounts.** MIT licensed; bundled fonts have their own OFL license.
+**One Worker + D1. One admin key. No customer accounts.** This edition incorporates the PDF renderer, editor and workspace from Phooey Financial Suite (Invoicer revision 812e06a), adapted for AdsOnBread. It retains the production business-scoped database, API keys and MCP endpoint. Public invoice links stay disabled. The build includes the source archive and license links.
 
 ## What it does
 
@@ -10,10 +10,10 @@ A small, open-source invoice workspace for one business, hosted entirely on your
 - Classic and Modern templates, your logo, accent color, Noto Sans/Serif/Mono, editable labels, optional sections, custom fields, and A4/Letter.
 - Named branding presets with a default, reusable customers, business settings, search/status filters, and paginated invoice history.
 - Draft → issued → paid/void, manual cumulative payments, duplication, archiving and restoration. Issued details are immutable snapshots.
-- Optional, revocable customer links for viewing, printing and downloading. A new link invalidates the previous link; archiving revokes links permanently.
+- Separate invoice histories, customers, branding presets, numbering and revocable API keys for each business.
 - Bearer-authenticated REST API with OpenAPI 3.1, creation idempotency, revision checks and an entirely stateless PDF endpoint.
 
-Payments, email delivery, reminders, accounting reports, receipt documents, freeform layout design, multiple businesses/users and MCP are outside this version.
+Payment processing, email delivery, reminders, accounting reports, freeform layout design and separate user logins are outside this version.
 
 ## Local development
 
@@ -103,20 +103,26 @@ The example includes `status: "issued"`; omit it or use `draft` to create a draf
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /render` | Return a PDF without persistence. |
+| `POST /render` | Return a PDF without persistence. Set `kind` to `receipt` to highlight the amount paid on a fully paid document. |
 | `GET/POST /invoices` | List/create invoices. |
 | `GET/PUT /invoices/{id}` | Read/replace an active draft. |
 | `GET /invoices/{id}/pdf` | Download the current PDF. |
+| `GET /invoices/{id}/receipt` | Download a receipt for a fully paid, positive invoice. |
 | `POST /invoices/{id}/issue` | Freeze and number a draft. |
 | `POST /invoices/{id}/duplicate` | Create an unpaid, unnumbered draft from a snapshot. |
 | `POST /invoices/{id}/payment` | Set cumulative `amountPaid`, not an incremental payment. |
 | `POST /invoices/{id}/void` | Mark an issued/paid invoice void; preserve its details. |
 | `POST /invoices/{id}/archive` or `/restore` | Archive/restore a record. |
-| `POST/DELETE /invoices/{id}/share` | Generate/rotate or revoke a customer link. |
+| `GET/POST /businesses` | List accessible businesses or create a business as owner. |
+| `GET/POST /keys`, `DELETE /keys/{id}` | Manage business-scoped read and write credentials as owner. |
 | `GET/POST /customers`, `PUT/DELETE /customers/{id}` | Manage customer details; deletion archives the directory entry. |
 | `GET/POST /presets`, `PUT/DELETE /presets/{id}` | Manage styles; deletion clears a default but preserves invoice snapshots. |
 | `GET/PUT /settings` | Manage business defaults and numbering. |
 | `POST /assets`, `GET /assets/{id}` | Upload/read an immutable PNG/JPEG logo. |
+
+For a manual card or bank payment, use **Record payment** and enter just the last four digits. The API accepts an optional `paymentMethod` object such as `{"type":"bank","last4":"0012"}` with each cumulative amount. The receipt shows the method for that amount. Omitting it clears any earlier method. The invoice PDF omits the payment field.
+
+The dashboard and admin requests select a business with `X-Business-Id`, defaulting to `default`. Business API keys select their own business and respect their read or write scope. The same bearer credentials work with `/mcp`.
 
 All paths in the table are relative to `/api/v1`. Updates and lifecycle actions require the current `revision` in the JSON body. Settings updates use `{ "revision": 1, "settings": { ... } }`. Customer updates use `{ "revision": 1, "party": { ... } }`. Payment uses `{ "revision": 1, "amountPaid": "125.00" }`.
 
@@ -151,9 +157,9 @@ JSON bodies are capped at 1 MiB, line items at 200, custom fields at 20. Large v
 - Dashboard sessions last 12 hours, use HttpOnly/SameSite cookies and Secure on HTTPS, and store only token hashes in D1. Mutations require a matching Origin and CSRF token.
 - Admin keys are checked with constant-time digest comparison. Failed logins are throttled per hashed IP: eight attempts in ten minutes.
 - Rotating `ADMIN_KEY` via `npx wrangler secret put ADMIN_KEY` invalidates existing sessions on their next request. API clients must use the new key.
-- Customer URLs are bearer capabilities: anyone holding a link can read that invoice. Only a token hash is stored. Revocation also blocks PDF downloads. Restoring an archived invoice does not revive old links.
+- Public invoice links are disabled. Send customers the appropriate PDF directly.
 - Customer and API responses use `no-store`, `noindex` and `no-referrer`. No third-party page assets, analytics or rendering requests are used. The bundled PDF viewer does not execute PDF JavaScript.
-- Worker error logs omit request bodies and identifiers. Cloudflare's request metadata may include share URL paths; restrict access to platform logs and database exports.
+- Worker error logs omit request bodies and identifiers. Restrict access to platform logs and database exports.
 - `GET /health` checks D1 availability. Use Workers observability for errors and actual production CPU duration.
 
 ### Backup and restore
@@ -166,7 +172,7 @@ Keep backups private: they contain invoice/customer details, session hashes and 
 
 ### PDF performance
 
-PDFs are generated directly with pdf-lib/fontkit and embedded Noto fonts. Browser preview uses the same renderer, with PDF.js for display. PDFs are generated on demand, not stored in D1.
+PDFs are generated directly with pdf-lib, Helvetica for compatible sans-serif documents, and embedded Noto fonts for other supported text. Browser preview uses the same renderer, with PDF.js for display. PDFs are generated on demand, not stored in D1.
 
 A local one-line API render took approximately **46–53 ms** in workerd. The 8–10-page stress fixtures took approximately **219–629 ms wall time** and **227–685 ms local Node process CPU**, depending on font and template. These are development-machine measurements, not Cloudflare production CPU measurements. `X-PDF-Render-Ms`/`Server-Timing` report render duration; inspect actual CPU in Workers observability after deployment.
 
@@ -183,10 +189,10 @@ npm run test:integration
 npm run check:deploy
 ```
 
-The integration suite provisions a fresh temporary local database and Worker, tests auth/CSRF, concurrency, state transitions, snapshot isolation, sharing and stateless generation, then cleans up. It requires an available localhost port 8791 and permission to run workerd. It never deploys or uses a remote binding. PDF tests create ignored fixtures in `test-results/pdfs` for visual inspection.
+The integration suite provisions a fresh temporary local database and Worker, tests auth/CSRF, concurrency, state transitions, snapshot isolation, business boundaries, receipt access and stateless generation, then cleans up. It requires an available localhost port 8791 and permission to run workerd. It never deploys or uses a remote binding. PDF tests create ignored fixtures in `test-results/pdfs` for visual inspection.
 
 ## License and acknowledgments
 
-Application source: [MIT](LICENSE). [Minvoice](https://github.com/ddyy/minvoice) inspired the single-business Workers/D1 approach; [worker-generate-invoice-pdf](https://github.com/adamschwartz/worker-generate-invoice-pdf) inspired on-demand generation. This implementation does not copy Invoice Generator's source, branding or assets, and does not include Minvoice payment or email code.
+This edition uses [AGPL-3.0-only](LICENSE) and preserves the [original MIT notice](public/licenses/original-invoicer-MIT.txt). [Minvoice](https://github.com/ddyy/minvoice) inspired the single-business Workers/D1 approach; [worker-generate-invoice-pdf](https://github.com/adamschwartz/worker-generate-invoice-pdf) inspired on-demand generation. This implementation does not copy Invoice Generator's source, branding or assets, and does not include Minvoice payment or email code.
 
 Bundled Noto font files: [SIL Open Font License](public/fonts/OFL.txt), sourced from the [Noto upstream repository](https://github.com/notofonts/noto-fonts). See [dependency notices](THIRD_PARTY_NOTICES.md). Maintainers can refresh the bundled fonts with `npm run fonts`; users do not need network access to a font provider at runtime.
