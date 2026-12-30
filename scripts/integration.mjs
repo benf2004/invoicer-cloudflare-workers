@@ -131,6 +131,112 @@ try {
   assert.equal((await request(otherPath)).status,404);
   assert.equal((await request(receiptPath,{auth:false,headers:scopedHeaders})).status,404);
   assert.equal((await request(otherPath,{auth:false,headers:{...scopedHeaders,'X-Business-Id':'default'}})).status,403);
+  const source = {
+    sourceId: 'pay-1', version: 1, paymentReference: 'pi_sample', receipt: null,
+    invoice: {
+      business: { name: 'AI Prompt Genius LLC' }, billTo: { name: 'Example' },
+      invoiceNumber: '2026-10 I1', date: '2026-10-01', currency: 'USD', branding: {},
+      items: [{ description: 'AdsOnBread advertising funds', quantity: '1', rate: '2.50' }],
+      amountPaid: '2.50', notes: 'An editable note',
+    },
+  };
+  const sync = (data, options = {}) => request('/api/v1/integrations/adsonbread', { method: 'POST', data, ...options });
+  const writer = await request('/api/v1/keys', { method: 'POST', data: { name: 'Default business', scope: 'write' } });
+  const restricted = await Promise.all([
+    sync(source, { auth: false }), sync(source, { headers: otherHeaders }),
+    sync(source, { auth: false, headers: { Authorization: 'Bearer ' + writer.value.key } }),
+    sync(source, { auth: false, headers: { Cookie: cookie, Origin: url, 'X-CSRF-Token': csrf } }),
+  ]);
+  check('AdsOnBread sync requires the owner bearer key in the default business', () => {
+    assert.deepEqual(restricted.map(r => r.status), [401, 403, 403, 403]);
+  });
+  const beforeSync = (await request('/api/v1/invoices')).value.total;
+  const imports = await Promise.all([sync(source), sync(source)]);
+  check('concurrent imports acknowledge the same paid invoice exactly once', () => {
+    assert.deepEqual(imports.map(r => r.status), [200, 200]);
+    assert.equal(imports[0].value.id, imports[1].value.id);
+    assert.deepEqual(imports.map(r => r.value.changed).sort(), [false, true]);
+    assert.equal(imports[0].value.number, source.invoice.invoiceNumber);
+  });
+  const syncedPath = '/api/v1/invoices/' + imports[0].value.id;
+  const pendingReceipt = await request(syncedPath + '/receipt');
+  const withMethod = { ...source, receipt: { kind: 'bank_account', last4: '0012' } };
+  const linked = await sync(withMethod);
+  const replay = await sync(withMethod);
+  const delayed = await sync(source);
+  const synced = (await request(syncedPath)).value;
+  check('delayed receipt sync attaches once and a stale invoice-only retry cannot clear it', () => {
+    assert.equal(pendingReceipt.status, 409);
+    assert.equal(linked.value.changed, true);
+    assert.equal(replay.value.changed, false);
+    assert.equal(delayed.value.changed, false);
+    assert.equal(synced.status, 'paid');
+    assert.equal(synced.adsOnBread.receiptNumber, 'R-2026-10 I1');
+    assert.deepEqual(synced.paymentMethod, { type: 'bank', last4: '0012' });
+  });
+  const importedReceipt = await readText((await request(syncedPath + '/receipt')).value);
+  check('synced receipt uses the original receipt number, masked method and verified reference', () => {
+    assert.match(importedReceipt, /R-2026-10 I1/);
+    assert.match(importedReceipt, /Bank account ending in 0012/);
+    assert.match(importedReceipt, /pi_sample/);
+    assert.doesNotMatch(importedReceipt, /An editable note/);
+  });
+  const corrected = { ...withMethod, version: 2, invoice: { ...source.invoice, billTo: { name: 'Corrected' } } };
+  const alternate = { ...source, sourceId: 'pay-2', paymentReference: 'pi_different' };
+  const collisions = [
+    alternate, // Same invoice number on a different payment
+    { ...alternate, paymentReference: source.paymentReference, invoice: { ...source.invoice, invoiceNumber: '2026-10 I2' } },
+    { ...alternate, sourceId: source.sourceId, invoice: { ...source.invoice, invoiceNumber: '2026-10 I2' } },
+    { ...corrected, version: 1 },
+    { ...corrected, invoice: { ...source.invoice, date: '2026-11-01' } },
+    { ...corrected, invoice: { ...source.invoice, amountPaid: '4', items: [{ ...source.invoice.items[0], rate: '4' }] } },
+  ];
+  const conflicts = await Promise.all(collisions.map(data => sync(data)));
+  check('identity conflicts, divergent retries and payment changes are rejected', () => {
+    assert.deepEqual(conflicts.map(r => r.status), collisions.map(() => 409));
+  });
+  const actions = await Promise.all(['payment', 'void', 'archive'].map(action =>
+    request(syncedPath + '/' + action, { method: 'POST', data: { revision: synced.revision, amountPaid: '0' } })));
+  check('manual edits cannot invalidate a synced payment', () => {
+    assert.deepEqual(actions.map(r => r.status), [409, 409, 409]);
+  });
+  const correction = await sync(corrected);
+  const outdated = await sync(withMethod);
+  const backfill = await sync(corrected);
+  const list = (await request('/api/v1/invoices')).value;
+  check('correction, stale delivery and repeated backfill leave one invoice and one receipt', () => {
+    assert.equal(correction.value.id, synced.id);
+    assert.equal(correction.value.version, 2);
+    assert.equal(outdated.status, 409);
+    assert.equal(backfill.value.changed, false);
+    assert.equal(list.total, beforeSync + 1);
+    const row = list.items.find(item => item.id === synced.id);
+    assert.equal(row.document.billTo.name, 'Corrected');
+    assert.equal(row.adsOnBread.receiptNumber, synced.adsOnBread.receiptNumber);
+  });
+  const match = await request('/api/v1/invoices?q=' + encodeURIComponent('R-2026-10 I1'));
+  check('searching by receipt number finds the paid invoice', () => {
+    assert.equal(match.value.total, 1);
+    assert.equal(match.value.items[0].id, synced.id);
+  });
+  const manual = { ...source.invoice, invoiceNumber: '2026-11 I1', notes: 'Payment reference: pi_manual' };
+  const manualDraft = await request('/api/v1/invoices', { method: 'POST', data: manual });
+  const manualMatch = await sync({ ...alternate, invoice: manual });
+  const refMatch = await sync({ ...alternate, paymentReference: 'pi_manual', invoice: { ...manual, invoiceNumber: '2026-11 I2' } });
+  check('existing manual draft blocks conflicting number and payment reference', () => {
+    assert.equal(manualDraft.status, 201);
+    assert.equal(manualMatch.status, 409);
+    assert.equal(refMatch.status, 409);
+  });
+  const wallet = { ...alternate, invoice: { ...source.invoice, invoiceNumber: '2026-12-001' }, receipt: { kind: 'other', label: 'Link' } };
+  const badMethod = await sync({ ...wallet, receipt: { kind: 'card', last4: '12345678' } });
+  const walletSync = await sync(wallet);
+  const walletText = await readText((await request('/api/v1/invoices/' + walletSync.value.id + '/receipt')).value);
+  check('only masked methods are accepted and wallet receipts do not invent account digits', () => {
+    assert.equal(badMethod.status, 422);
+    assert.match(walletText, /Payment method: Link/);
+    assert.doesNotMatch(walletText, /ending in/);
+  });
   const revoked = await request('/api/v1/keys/'+keyResult.value.id,{method:'DELETE',headers:otherHeaders});
   check('receipts respect selected business and scoped key permissions', () => assert.equal(revoked.status,200));
   assert.equal((await request(otherPath,{auth:false,headers:scopedHeaders})).status,401);

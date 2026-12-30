@@ -14,7 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDollarSign,
-  FileText,
+  Download,
   Mail,
   Plus,
   RefreshCw,
@@ -26,6 +26,7 @@ import { bindPanel } from "../suite/panel";
 import { api } from "./api";
 import { Empty } from "./components";
 import { InvoiceStatus } from "./invoice-status";
+import { canDownloadReceipt, downloadReceipt } from "./local-files";
 import { invoicePath } from "./paths";
 import type { PageProps } from "./pages";
 
@@ -73,12 +74,17 @@ function InvoicePreview({
   invoice,
   dismiss,
   open,
+  receipt,
+  downloading,
 }: {
   invoice: Invoice;
   dismiss: () => void;
   open: () => void;
+  receipt: () => Promise<void>;
+  downloading: boolean;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
+  const [receiptError, setReceiptError] = useState("");
   const latest = useRef(dismiss);
   useLayoutEffect(() => {
     latest.current = dismiss;
@@ -86,6 +92,7 @@ function InvoicePreview({
   useLayoutEffect(() => bindPanel(panel.current!, () => latest.current()), []);
   useLayoutEffect(() => {
     panel.current!.scrollTop = 0;
+    setReceiptError("");
   }, [invoice.id]);
   const { document: doc, totals } = invoice;
   const format = (value: number) =>
@@ -135,6 +142,12 @@ function InvoicePreview({
           <dt>Due date</dt>
           <dd>{formattedDate(doc.dueDate, doc.locale)}</dd>
         </div>
+        {invoice.adsOnBread?.receiptNumber && (
+          <div>
+            <dt>Receipt number</dt>
+            <dd>{invoice.adsOnBread.receiptNumber}</dd>
+          </div>
+        )}
       </dl>
       {doc.billTo.email && (
         <div className="peek-email">
@@ -155,12 +168,26 @@ function InvoicePreview({
       <button className="button primary full" onClick={open}>
         Open invoice <ArrowUpRight size={16} />
       </button>
+      {canDownloadReceipt(invoice) && (
+        <button
+          className="button full"
+          disabled={downloading}
+          onClick={() => {
+            setReceiptError("");
+            void receipt().catch((err) => setReceiptError(err.message));
+          }}
+        >
+          <Download size={16} /> Download receipt
+        </button>
+      )}
+      {receiptError && <p role="alert" className="danger">{receiptError}</p>}
     </dialog>
   );
 }
 
 export function Invoices({
   navigate,
+  notify,
   view,
 }: PageProps & { view: RefObject<InvoiceListContext> }) {
   const [state, setState] = useState(view.current);
@@ -171,12 +198,21 @@ export function Invoices({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   const [businessReady, setBusinessReady] = useState(true);
   const restore = useRef(true);
   const focusRow = useRef<string | undefined>(undefined);
   const selected = items.find((i) => i.id === selection);
   const filtered = search || status !== "all" || archived;
 
+  async function receipt(invoice: Invoice) {
+    setDownloading(true);
+    try {
+      await downloadReceipt(invoice);
+    } finally {
+      setDownloading(false);
+    }
+  }
   function filter(changes: Partial<InvoiceListContext>) {
     setState((previous) => ({
       ...previous,
@@ -415,27 +451,27 @@ export function Invoices({
                       key={i.id}
                       className={selection === i.id ? "chosen" : ""}
                     >
-                      <button
-                        type="button"
-                        className="invoice-row"
-                        id={`preview-${i.id}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={selection === i.id}
-                        aria-label={`Preview ${i.number || "draft"} for ${doc.billTo.name || "new customer"}, ${i.overdue ? "overdue" : i.status}, ${money(i.totals.total, doc.currency, doc.locale)}`}
-                        onClick={(e) => {
-                          e.currentTarget.focus({ preventScroll: true });
-                          setState({
-                            ...state,
-                            selection: selection === i.id ? undefined : i.id,
-                          });
-                        }}
-                      >
-                        <span className="row-client">
+                      <div className="invoice-row">
+                        <button
+                          type="button"
+                          className="row-client"
+                          id={`preview-${i.id}`}
+                          aria-haspopup="dialog"
+                          aria-expanded={selection === i.id}
+                          aria-label={`Preview ${i.number || "draft"} for ${doc.billTo.name || "new customer"}, ${i.overdue ? "overdue" : i.status}, ${money(i.totals.total, doc.currency, doc.locale)}`}
+                          onClick={(e) => {
+                            e.currentTarget.focus({ preventScroll: true });
+                            setState({
+                              ...state,
+                              selection: selection === i.id ? undefined : i.id,
+                            });
+                          }}
+                        >
                           <BusinessAvatar name={doc.billTo.name} />
                           <strong>
                             {doc.billTo.name || "No customer yet"}
                           </strong>
-                        </span>
+                        </button>
                         <span className="row-date">
                           {formattedDate(doc.date, doc.locale)}
                         </span>
@@ -444,12 +480,23 @@ export function Invoices({
                         </span>
                         <span className="row-status">
                           <InvoiceStatus invoice={i} />
+                          {canDownloadReceipt(i) && (
+                            <button
+                              className="receipt-link"
+                              disabled={downloading}
+                              aria-label={`Download receipt for invoice ${i.number}`}
+                              title={`Download receipt ${i.adsOnBread?.receiptNumber || i.number}`}
+                              onClick={() => void receipt(i).catch((err) => notify(err.message, true))}
+                            >
+                              <Download size={14} /> <span>Receipt</span>
+                            </button>
+                          )}
                         </span>
                         <span className="row-total">
                           {money(i.totals.total, doc.currency, doc.locale)}
                         </span>
                         <ChevronRight className="row-chevron" size={16} />
-                      </button>
+                      </div>
                       <a
                         className="invoice-link"
                         id={`number-${i.id}`}
@@ -499,6 +546,8 @@ export function Invoices({
         {selected && !loading && (
           <InvoicePreview
             invoice={selected}
+            receipt={() => receipt(selected)}
+            downloading={downloading}
             dismiss={() => {
               focusRow.current = selected.id;
               setState({ ...state, selection: undefined });

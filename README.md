@@ -196,3 +196,17 @@ The integration suite provisions a fresh temporary local database and Worker, te
 This edition uses [AGPL-3.0-only](LICENSE) and preserves the [original MIT notice](public/licenses/original-invoicer-MIT.txt). [Minvoice](https://github.com/ddyy/minvoice) inspired the single-business Workers/D1 approach; [worker-generate-invoice-pdf](https://github.com/adamschwartz/worker-generate-invoice-pdf) inspired on-demand generation. This implementation does not copy Invoice Generator's source, branding or assets, and does not include Minvoice payment or email code.
 
 Bundled Noto font files: [SIL Open Font License](public/fonts/OFL.txt), sourced from the [Noto upstream repository](https://github.com/notofonts/noto-fonts). See [dependency notices](THIRD_PARTY_NOTICES.md). Maintainers can refresh the bundled fonts with `npm run fonts`; users do not need network access to a font provider at runtime.
+
+### AdsOnBread payments
+
+Apply migration 0003 before deploying. The AdsOnBread Worker uses the owner
+bearer key to POST published, paid invoices to `/api/v1/integrations/adsonbread`
+in the default business. Each payment has one invoice. Search by invoice or
+receipt number and download the receipt from the paid invoice. Until a method
+is verified the receipt stays pending. Make corrections in AdsOnBread.
+
+Retries reuse the source payment ID. The payment reference and invoice number
+are separately unique within the business. Newer publication versions update
+the same invoice. Stale or conflicting records return 409 for reconciliation.
+A matching manual invoice is never silently replaced. Previews and payout
+statements still use the stateless render endpoint.

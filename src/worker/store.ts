@@ -3,7 +3,7 @@ import { PDFDocument } from 'pdf-lib';
 import { AppError, brandingSchema, calculate, defaultSettings, documentSchema, fromMinor, invoiceInputSchema, partySchema, settingsSchema, type Branding, type Invoice, type SettingsRecord, type Totals } from '../shared/model';
 import { canonical, sha } from './http';
 
-export interface InvoiceRow { id: string; state: 'draft' | 'issued' | 'void'; number: string | null; document: string; totals: string; amount_paid: number; revision: number; archived_at: string | null; created_at: string; updated_at: string; shared: number }
+export interface InvoiceRow { adsonbread?: string | null; id: string; state: 'draft' | 'issued' | 'void'; number: string | null; document: string; totals: string; amount_paid: number; revision: number; archived_at: string | null; created_at: string; updated_at: string; shared: number }
 // Retain the response field for API compatibility; public sharing is disabled.
 const invoiceSelect = 'SELECT invoices.*, 0 AS shared FROM invoices';
 export function present(row: InvoiceRow): Invoice {
@@ -14,12 +14,16 @@ export function present(row: InvoiceRow): Invoice {
   document.amountPaid = fromMinor(row.amount_paid, document.currency);
   totals.amountPaid = row.amount_paid; totals.balanceDue = totals.total - row.amount_paid;
   const status = row.state === 'issued' && totals.balanceDue === 0 ? 'paid' : row.state;
-  return { id: row.id, paymentMethod: paymentMethod ?? undefined, status, number: document.invoiceNumber, document, totals, revision: row.revision, archivedAt: row.archived_at, createdAt: row.created_at, updatedAt: row.updated_at, shared: !!row.shared, overdue: status === 'issued' && !!document.dueDate && document.dueDate < new Date().toISOString().slice(0, 10) };
+  const adsOnBread = row.adsonbread ? { receiptNumber: JSON.parse(row.adsonbread).receipt ? 'R-' + row.number : null } : undefined;
+  return { id: row.id, adsOnBread, paymentMethod: paymentMethod ?? undefined, status, number: document.invoiceNumber, document, totals, revision: row.revision, archivedAt: row.archived_at, createdAt: row.created_at, updatedAt: row.updated_at, shared: !!row.shared, overdue: status === 'issued' && !!document.dueDate && document.dueDate < new Date().toISOString().slice(0, 10) };
 }
-export async function getInvoice(db: D1Database, id: string, businessId = 'default') {
+export async function getInvoiceRow(db: D1Database, id: string, businessId = 'default') {
   const row = await db.prepare(`${invoiceSelect} WHERE invoices.id = ? AND invoices.business_id = ?`).bind(id, businessId).first<InvoiceRow>();
   if (!row) throw new AppError(404, 'not_found', 'Invoice not found');
-  return present(row);
+  return row;
+}
+export async function getInvoice(db: D1Database, id: string, businessId = 'default') {
+  return present(await getInvoiceRow(db, id, businessId));
 }
 export async function getSettings(db: D1Database, businessId = 'default'): Promise<SettingsRecord> {
   const row = await db.prepare('SELECT document, revision, prefix, next_number FROM settings JOIN counters ON settings.id = counters.id WHERE settings.id = ?').bind(businessId).first<{ document: string; revision: number; prefix: string; next_number: number }>();

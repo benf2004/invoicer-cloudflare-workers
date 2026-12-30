@@ -1,7 +1,7 @@
 import { Select } from "../suite/Select";
 import { InvoiceOptions, InvoiceSheet } from "./invoice-sheet";
 import { PresetPicker, InvoicePicker } from "./pickers";
-import { downloadBytes } from "./local-files";
+import { canDownloadReceipt, downloadBytes, downloadReceipt } from "./local-files";
 import { InvoiceStatus } from "./invoice-status";
 import {
   DraftWriter,
@@ -77,32 +77,6 @@ async function makePdf(doc: InvoiceDocument, state?: Invoice["status"]) {
   }
   const { renderPdf } = await import("../shared/pdf");
   return renderPdf(parsed, { font: loadFont, logo, state });
-}
-async function downloadReceipt(invoice: Invoice) {
-  const response = await fetch(
-    invoicePath(`/api/v1/invoices/${encodeURIComponent(invoice.id)}/receipt`),
-    { credentials: "same-origin", headers: businessHeaders() },
-  );
-  if (response.status === 401) {
-    window.dispatchEvent(new Event("session-expired"));
-    return;
-  }
-  if (
-    !response.ok ||
-    !response.headers.get("content-type")?.includes("application/pdf")
-  ) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: { message?: string };
-    } | null;
-    throw new Error(
-      payload?.error?.message || "The receipt could not be downloaded.",
-    );
-  }
-  const number = invoice.number.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
-  downloadBytes(
-    new Uint8Array(await response.arrayBuffer()),
-    `receipt-${number || invoice.id}.pdf`,
-  );
 }
 
 export function Editor({
@@ -705,7 +679,15 @@ export function Editor({
               <h2>
                 {saved?.archivedAt ? "Archived invoice" : "Invoice actions"}
               </h2>
-              {saved?.status === "paid" && saved.totals.amountPaid > 0 && (
+              {saved?.adsOnBread && (
+                <small className="muted">
+                  AdsOnBread manages this invoice and its payment.
+                  {saved.adsOnBread.receiptNumber && (
+                    <><br />Receipt {saved.adsOnBread.receiptNumber}</>
+                  )}
+                </small>
+              )}
+              {saved && canDownloadReceipt(saved) && (
                 <button
                   className="button full"
                   disabled={busy}
@@ -727,33 +709,25 @@ export function Editor({
                 >
                   <Check size={16} /> Issue invoice
                 </button>
-              ) : (
-                <>
-                  {saved?.archivedAt ? (
-                    <button
-                      className="button full"
-                      disabled={busy}
-                      onClick={() => void action("restore")}
-                    >
-                      <RotateCcw size={16} /> Restore invoice
-                    </button>
-                  ) : (
-                    <>
-                      {saved?.status !== "void" && (
-                        <button
-                          className="button full"
-                          disabled={busy}
-                          onClick={() => {
-                            setPaidValue(doc.amountPaid);
-                            setPayment(true);
-                          }}
-                        >
-                          <Check size={16} /> Record payment
-                        </button>
-                      )}
-                    </>
-                  )}
-                </>
+              ) : saved?.adsOnBread ? null : saved?.archivedAt ? (
+                <button
+                  className="button full"
+                  disabled={busy}
+                  onClick={() => void action("restore")}
+                >
+                  <RotateCcw size={16} /> Restore invoice
+                </button>
+              ) : saved?.status !== "void" && (
+                <button
+                  className="button full"
+                  disabled={busy}
+                  onClick={() => {
+                    setPaidValue(doc.amountPaid);
+                    setPayment(true);
+                  }}
+                >
+                  <Check size={16} /> Record payment
+                </button>
               )}
               {saved && (
                 <>
@@ -774,7 +748,7 @@ export function Editor({
                   >
                     <Copy size={16} /> Duplicate as draft
                   </button>
-                  {!saved.archivedAt && (
+                  {!saved.adsOnBread && !saved.archivedAt && (
                     <>
                       <button
                         className="button full subtle"

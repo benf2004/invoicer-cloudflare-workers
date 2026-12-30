@@ -1,3 +1,4 @@
+import { syncSchema } from './adsonbread';
 import { z } from 'zod';
 import { brandingSchema, documentSchema, invoiceInputSchema, partySchema, paymentMethodSchema, paymentSchema, renderInputSchema, settingsSchema } from '../shared/model';
 const schema = (s: z.ZodType) => z.toJSONSchema(s, { target: 'draft-2020-12', io: 'input' });
@@ -17,6 +18,10 @@ const paths: Record<string, object> = {
   '/businesses': { get: operation('List accessible businesses',undefined,{description:'Businesses',content:json({type:'object',properties:{items:{type:'array',items:{type:'object',properties:{id:{type:'string'},name:{type:'string'}}}}}})}), post: operation('Create business (dashboard or owner key only)',{type:'object',required:['name'],properties:{name:{type:'string',minLength:1,maxLength:200}}},{description:'Created business'},'201') },
   '/keys': { get: operation('List active keys for the selected business (owner only)',undefined,{description:'Key metadata; never includes secret values'}), post: operation('Create a business key (owner only; full key returned once)',{type:'object',required:['name'],properties:{name:{type:'string',minLength:1,maxLength:100},scope:{type:'string',enum:['read','write'],default:'read'}}},{description:'Created key, including its one-time secret'},'201') },
   '/keys/{id}': { parameters:[id], delete:operation('Revoke a business key immediately (owner only)',undefined,{description:'Key revoked'}) },
+  '/integrations/adsonbread': { post: operation('Sync a published AdsOnBread payment to the default business (owner bearer only)', schema(syncSchema), {
+    description: 'One invoice per payment. Errors on conflicting numbers, payments or stale publications.',
+    content: json({ type: 'object', properties: { id: { type: 'string' }, number: { type: 'string' }, version: { type: 'integer' }, receiptNumber: { type: ['string', 'null'] }, changed: { type: 'boolean' } } }),
+  }) },
   '/render': { post: operation('Render without persistence or automatic numbering', ref('RenderInput'), pdf) },
   '/invoices': {
     get: { ...operation('List invoices', undefined, list('Invoice')), parameters: [...paging, { name: 'q', in: 'query', schema: { type: 'string', maxLength: 100 } }, { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'draft', 'issued', 'paid', 'void', 'overdue'] } }, { name: 'archived', in: 'query', schema: { type: 'boolean', default: false } }] },
@@ -44,7 +49,7 @@ export const openapi = {
       SettingsRecord: { type: 'object', required: ['settings', 'revision'], properties: { settings: schema(settingsSchema), revision: { type: 'integer', minimum: 1 } } },
       Error: { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message'], properties: { code: { type: 'string' }, message: { type: 'string' }, details: {} } } } },
       Totals: { type: 'object', description: 'Amounts in currency minor units', required: ['lines', 'subtotal', 'discount', 'tax', 'shipping', 'total', 'amountPaid', 'balanceDue'], properties: Object.fromEntries(['lines', 'subtotal', 'discount', 'tax', 'shipping', 'total', 'amountPaid', 'balanceDue'].map(k => [k, k === 'lines' ? { type: 'array', items: { type: 'integer' } } : { type: 'integer' }])) },
-      Invoice: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['draft', 'issued', 'paid', 'void'] }, number: { type: 'string' }, document: ref('InvoiceDocument'), paymentMethod: schema(paymentMethodSchema), totals: ref('Totals'), revision: { type: 'integer' }, archivedAt: { type: ['string', 'null'] }, createdAt: { type: 'string' }, updatedAt: { type: 'string' }, shared: { type: 'boolean' }, overdue: { type: 'boolean' } } },
+      Invoice: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['draft', 'issued', 'paid', 'void'] }, number: { type: 'string' }, document: ref('InvoiceDocument'), paymentMethod: schema(paymentMethodSchema), adsOnBread: { type: 'object', properties: { receiptNumber: { type: ['string', 'null'] } } }, totals: ref('Totals'), revision: { type: 'integer' }, archivedAt: { type: ['string', 'null'] }, createdAt: { type: 'string' }, updatedAt: { type: 'string' }, shared: { type: 'boolean' }, overdue: { type: 'boolean' } } },
       Customer: { type: 'object', properties: { id: { type: 'string' }, party: ref('Party'), revision: { type: 'integer' } } },
       PresetInput: { type: 'object', required: ['name', 'branding', 'revision'], properties: { name: { type: 'string', minLength: 1, maxLength: 100 }, branding: ref('Branding'), revision: { type: 'integer', minimum: 1 } } },
       Preset: { allOf: [ref('PresetInput'), { type: 'object', properties: { id: { type: 'string' } } }] },

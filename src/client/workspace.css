@@ -365,7 +365,20 @@
 .invoice-row:hover {
   background: var(--quiet);
 }
-.invoice-row:focus-visible {
+/* The preview button covers the row except for its independent links. */
+.row-client {
+  text-align: left;
+}
+.row-client::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.row-client:focus-visible {
+  outline: none;
+}
+.row-client:focus-visible::before {
+  outline: 2px solid var(--ring);
   outline-offset: -3px;
 }
 .invoice-rows .chosen .invoice-row {
@@ -444,6 +457,22 @@
 }
 .row-status {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.receipt-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 580;
+}
+.receipt-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .pagination,
 .pagination > div,
@@ -624,8 +653,20 @@
     font-size: 13px;
   }
   .row-status {
+    flex-direction: row;
     justify-content: flex-end;
     align-self: start;
+    align-items: center;
+    gap: 4px;
+  }
+  .receipt-link {
+    justify-content: center;
+    min-width: 30px;
+    min-height: 30px;
+    margin: -6px -6px -6px 0;
+  }
+  .receipt-link span {
+    display: none;
   }
   .invoice-status {
     font-size: 12px;

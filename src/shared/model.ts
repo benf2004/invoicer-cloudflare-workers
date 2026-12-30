@@ -141,7 +141,7 @@ export const paymentSchema = z.object({
   paymentMethod: paymentMethodSchema.nullish(),
 });
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
-export interface Invoice { paymentMethod?: PaymentMethod; id: string; status: InvoiceState; number: string; document: InvoiceDocument; totals: Totals; revision: number; archivedAt: string | null; createdAt: string; updatedAt: string; shared: boolean; overdue: boolean }
+export interface Invoice { adsOnBread?: { receiptNumber: string | null }; paymentMethod?: PaymentMethod; id: string; status: InvoiceState; number: string; document: InvoiceDocument; totals: Totals; revision: number; archivedAt: string | null; createdAt: string; updatedAt: string; shared: boolean; overdue: boolean }
 export interface Customer { id: string; party: Party; revision: number }
 export interface Preset { id: string; name: string; branding: Branding; revision: number }
 export interface SettingsRecord { settings: Settings; revision: number }

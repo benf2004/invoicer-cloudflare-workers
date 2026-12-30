@@ -1,3 +1,44 @@
+import type { Invoice } from "../shared/model";
+import { businessHeaders } from "./api";
+import { invoicePath } from "./paths";
+
+export function canDownloadReceipt(invoice: Invoice) {
+  return (
+    invoice.status === "paid" &&
+    invoice.totals.amountPaid > 0 &&
+    (!invoice.adsOnBread || !!invoice.adsOnBread.receiptNumber)
+  );
+}
+
+export async function downloadReceipt(invoice: Invoice) {
+  const response = await fetch(
+    invoicePath(`/api/v1/invoices/${encodeURIComponent(invoice.id)}/receipt`),
+    { credentials: "same-origin", headers: businessHeaders() },
+  );
+  if (response.status === 401) {
+    window.dispatchEvent(new Event("session-expired"));
+    return;
+  }
+  if (
+    !response.ok ||
+    !response.headers.get("content-type")?.includes("application/pdf")
+  ) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    throw new Error(
+      payload?.error?.message || "The receipt could not be downloaded.",
+    );
+  }
+  const number = (invoice.adsOnBread?.receiptNumber || invoice.number)
+    .replace(/[^A-Za-z0-9_-]/g, "")
+    .slice(0, 80);
+  downloadBytes(
+    new Uint8Array(await response.arrayBuffer()),
+    `receipt-${number || invoice.id}.pdf`,
+  );
+}
+
 export function downloadBytes(bytes: Uint8Array, name: string) {
   const url = URL.createObjectURL(
     new Blob([Uint8Array.from(bytes).buffer], { type: "application/pdf" }),

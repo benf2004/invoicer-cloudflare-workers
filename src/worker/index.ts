@@ -6,7 +6,8 @@ import { AppError, brandingSchema, paymentSchema, partySchema, renderInputSchema
 import { renderPdf } from '../shared/pdf';
 import { authenticate, keyMatches, requireKey, type AppEnv, type Env } from './auth';
 import { jsonBody, readBody, sameOrigin, sha, token } from './http';
-import { checkChange, createInvoice, getInvoice, getSettings, invoiceSelect, present, resolveDocument, revisionSchema, updateDraft, validateBranding, validateImage, type InvoiceRow } from './store';
+import { checkChange, createInvoice, getInvoice, getInvoiceRow, getSettings, invoiceSelect, present, resolveDocument, revisionSchema, updateDraft, validateBranding, validateImage, type InvoiceRow } from './store';
+import { receiptDocument, syncAdsOnBread } from './adsonbread';
 import { handleMcp } from './mcp';
 import { openapi } from './openapi';
 
@@ -101,6 +102,12 @@ app.delete('/api/v1/keys/:id', async c => {
   checkChange(await c.env.DB.prepare("UPDATE api_keys SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND business_id=? AND revoked_at IS NULL").bind(c.req.param('id'),c.get('businessId')).run());
   return c.json({ok:true});
 });
+app.post('/api/v1/integrations/adsonbread', async c => {
+  if (!c.get('admin') || c.get('sessionHash') || c.get('businessId') !== 'default') {
+    throw new AppError(403, 'owner_required', 'This integration requires the owner API key for the default business.');
+  }
+  return c.json(await syncAdsOnBread(c.env.DB, await jsonBody(c.req.raw)));
+});
 app.post('/api/v1/render', async c => {
   const input = renderInputSchema.parse(await jsonBody(c.req.raw));
   const { document, totals } = await resolveDocument(c.env.DB, input, c.get('businessId'));
@@ -128,7 +135,7 @@ app.get('/api/v1/invoices', async c => {
   const status = z.enum(['all', 'draft', 'issued', 'paid', 'void', 'overdue']).parse(c.req.query('status') || 'all');
   const where = ['business_id = ?', c.req.query('archived') === 'true' ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'];
   const params: (string | number)[] = [c.get('businessId')];
-  if (q) { where.push("(instr(lower(COALESCE(number, '') || ' ' || json_extract(document, '$.billTo.name')), lower(?)) > 0)"); params.push(q); }
+  if (q) { where.push("(instr(lower(COALESCE(number, '') || ' ' || CASE WHEN json_extract(adsonbread,'$.receipt') IS NOT NULL THEN 'R-' || number ELSE '' END || ' ' || json_extract(document, '$.billTo.name')), lower(?)) > 0)"); params.push(q); }
   if (status === 'draft' || status === 'void') { where.push('state = ?'); params.push(status); }
   if (status === 'issued') where.push("state = 'issued' AND amount_paid < json_extract(totals, '$.total')");
   if (status === 'paid') where.push("state = 'issued' AND amount_paid = json_extract(totals, '$.total')");
@@ -144,10 +151,12 @@ app.get('/api/v1/invoices/:id', async c => c.json(await getInvoice(c.env.DB, c.r
 app.put('/api/v1/invoices/:id', async c => c.json(await updateDraft(c.env.DB, c.req.param('id'), await jsonBody(c.req.raw), c.get('businessId'))));
 app.get('/api/v1/invoices/:id/pdf', async c => { const invoice = await getInvoice(c.env.DB, c.req.param('id'), c.get('businessId')); return pdfResponse(c.env, c.get('businessId'), invoice.document, { state: invoice.status }); });
 app.get('/api/v1/invoices/:id/receipt', async c => {
-  const invoice = await getInvoice(c.env.DB, c.req.param('id'), c.get('businessId'));
+  const row = await getInvoiceRow(c.env.DB, c.req.param('id'), c.get('businessId'));
+  const invoice = present(row);
   if (invoice.status !== 'paid' || !invoice.totals.amountPaid) {
     throw new AppError(409, 'payment_required', 'Receipts require a payment that covers the full invoice');
   }
+  if (row.adsonbread) return pdfResponse(c.env, c.get('businessId'), receiptDocument(invoice.document, row.adsonbread), { state: 'paid', receipt: true });
   const { document, paymentMethod } = invoice;
   const method = paymentMethod
     ? (paymentMethod.type === 'card' ? 'Card' : 'Bank account') + ' ending in ' + paymentMethod.last4
@@ -164,6 +173,7 @@ app.post('/api/v1/invoices/:id/:action', async c => {
     const input = { ...current.document, invoiceNumber: '', amountPaid: '0', status: 'draft' };
     return c.json((await createInvoice(c.env.DB, input, undefined, c.get('businessId'))).invoice, 201);
   }
+  if (current.adsOnBread) throw new AppError(409, 'managed_invoice', 'Manage this invoice in AdsOnBread.');
   if (current.archivedAt && action !== 'restore') throw new AppError(409, 'archived_invoice', 'Restore this invoice first');
   const update = (set: string, condition = '', values: (string | number | null)[] = []) => c.env.DB.prepare(`UPDATE invoices SET ${set}, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND business_id = ? AND revision = ? ${condition}`).bind(...values, id, c.get('businessId'), revision);
   if (action === 'archive') {
